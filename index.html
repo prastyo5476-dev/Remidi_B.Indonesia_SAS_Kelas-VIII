@@ -503,6 +503,21 @@
               <span>Segarkan Data</span>
             </button>
             <button
+              id="exportBackupJsonBtn"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
+            >
+              <span>Cadangan JSON</span>
+            </button>
+            <button
+              id="importBackupJsonBtn"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
+            >
+              <span>Pulihkan JSON</span>
+            </button>
+            <input id="importBackupJsonFile" type="file" accept=".json,application/json" class="hidden" />
+            <button
               id="exportCsvBtn"
               type="button"
               class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer"
@@ -1175,6 +1190,7 @@
     const DEFAULT_ADMIN_PIN = "1234";
     const EXAM_DURATION_SECONDS = 60 * 60; // 60 menit hitung mundur
     const SHARED_COLLECTION_NAME = "remidi_sas_bind_viii_results";
+    const ADMIN_BACKUP_EMAIL = "prastyo5476@gmail.com";
 
     let shuffledQuestions = [];
     let currentIndex = 0;
@@ -1244,7 +1260,86 @@
     function updateAdminSyncStatusUI() {
       const el = document.getElementById("adminSyncStatusText");
       if (!el) return;
-      el.textContent = `Status koneksi: ${cloudStatusMessage}`;
+      el.textContent = `Status koneksi: ${cloudStatusMessage} • Admin: ${ADMIN_BACKUP_EMAIL}`;
+    }
+
+    function exportBackupJson() {
+      const records = getStoredResults();
+      const payload = {
+        app: "Remidi SAS Bahasa Indonesia Kelas VIII - SMP Kuncup Melati",
+        adminEmail: ADMIN_BACKUP_EMAIL,
+        exportedAt: new Date().toISOString(),
+        totalRecords: records.length,
+        records
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Cadangan_Remidi_SAS_VIII_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+
+    function handleImportBackupJsonFile(event) {
+      const file = event.target && event.target.files ? event.target.files[0] : null;
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const parsed = JSON.parse(String(e.target.result || "{}"));
+          const importedList = Array.isArray(parsed)
+            ? parsed
+            : Array.isArray(parsed.records)
+              ? parsed.records
+              : [];
+
+          if (importedList.length === 0) {
+            showModal({
+              title: "File Cadangan Kosong",
+              message: "Tidak ditemukan data nilai siswa yang valid di dalam file cadangan tersebut.",
+              confirmText: "Tutup",
+              showCancel: false
+            });
+            return;
+          }
+
+          const merged = mergeUniqueRecords(importedList, inMemoryResults, getStoredResults());
+          inMemoryResults = merged;
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          } catch (_err) {}
+          try {
+            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          } catch (_err) {}
+          writeWindowNameResults(merged);
+
+          for (const rec of importedList) {
+            await saveRecordToCloud(rec);
+          }
+
+          renderAdminRecordsTable();
+          showModal({
+            title: "Pemulihan Berhasil",
+            message: `${importedList.length} data hasil ujian telah digabungkan dan dipulihkan untuk akun ${ADMIN_BACKUP_EMAIL}.`,
+            confirmText: "Selesai",
+            showCancel: false
+          });
+        } catch (_err) {
+          showModal({
+            title: "Gagal Membaca File",
+            message: "Pastikan file cadangan berformat JSON yang valid.",
+            confirmText: "Tutup",
+            showCancel: false
+          });
+        } finally {
+          event.target.value = "";
+        }
+      };
+      reader.readAsText(file);
     }
 
     async function initSharedCloudStorage() {
@@ -2339,6 +2434,11 @@
         await fetchSharedResultsNow();
         renderAdminRecordsTable();
       });
+      document.getElementById("exportBackupJsonBtn").addEventListener("click", exportBackupJson);
+      document.getElementById("importBackupJsonBtn").addEventListener("click", () => {
+        document.getElementById("importBackupJsonFile").click();
+      });
+      document.getElementById("importBackupJsonFile").addEventListener("change", handleImportBackupJsonFile);
       document.getElementById("closeAdminBtn").addEventListener("click", closeAdminPanelView);
       document.getElementById("exportCsvBtn").addEventListener("click", exportResultsToCsv);
       document.getElementById("clearRecordsBtn").addEventListener("click", clearAllStoredResults);
